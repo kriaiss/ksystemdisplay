@@ -1,11 +1,14 @@
 {
   "name": "ksystemdisplay",
   "author": "kriaiss",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "cool system display monitor",
   "dependencies": [
-    "pyqt6",
+    "psutil",
     "pyobjc-framework-cocoa",
-    "psutil"
+    "pyqt6"
+  ],
+  "settings": [
+    "toggle ksystemdisplay"
   ]
 }
