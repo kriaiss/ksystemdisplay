@@ -21,6 +21,7 @@ def get_ksys_theme(is_dark):
     text = "#ffffff" if is_dark else "#000000"
     subtext = "rgba(255, 255, 255, 140)" if is_dark else "rgba(0, 0, 0, 140)"
     border = "rgba(255, 255, 255, 25)" if is_dark else "rgba(0, 0, 0, 25)"
+    bar_bg = "rgba(255, 255, 255, 30)" if is_dark else "rgba(0, 0, 0, 20)"
     
     return f"""
     QFrame#MainContainer {{
@@ -34,7 +35,7 @@ def get_ksys_theme(is_dark):
     QLabel#Info {{ color: {subtext}; font-size: 9px; }}
     QProgressBar {{
         border: none;
-        background-color: rgba(128, 128, 128, 30);
+        background-color: {bar_bg};
         height: 4px;
         border-radius: 2px;
     }}
@@ -77,9 +78,7 @@ class KSysWindow(OverlayWindow):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        self.end_pos = QPoint(20, 50)
-        self.start_pos = QPoint(-250, 50)
-        self.move(self.start_pos)
+        self.update_screen_positions()
 
         self.pos_anim.setDuration(400)
         self.opacity_anim.setDuration(400)
@@ -131,7 +130,10 @@ class KSysWindow(OverlayWindow):
         layout.addWidget(self.net_stat)
 
 
-        psutil.cpu_percent(interval=None)
+        try:
+            self.last_cpu_times = psutil.cpu_times()
+        except:
+            self.last_cpu_times = None
         
         try:
             self.boot_time = psutil.boot_time()
@@ -163,12 +165,19 @@ class KSysWindow(OverlayWindow):
         
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_stats)
-        self.timer.start(2000)
         self.update_theme()
 
     def showEvent(self, event):
+        if not self.timer.isActive():
+            self.timer.start(2000)
+        self.refresh_stats()
         QTimer.singleShot(50, self._apply_native_flags)
         super().showEvent(event)
+
+    def hideEvent(self, event):
+        if self.timer.isActive():
+            self.timer.stop()
+        super().hideEvent(event)
 
     def _apply_native_flags(self):
         try:
@@ -185,15 +194,26 @@ class KSysWindow(OverlayWindow):
                             NSWindowCollectionBehaviorStationary | 
                             NSWindowCollectionBehaviorIgnoresCycle)
                 window.setCollectionBehavior_(behavior)
+            from main import apply_liquid_glass
+            apply_liquid_glass(self, radius=24.0)
         except Exception:
             pass
 
     def refresh_stats(self):
-        if not self.isVisible() or self.windowOpacity() < 0.05:
+        if not self.isVisible() or getattr(self, 'is_hiding', False):
+            if self.timer.isActive():
+                self.timer.stop()
             return
 
         try:
-            cpu_p = psutil.cpu_percent(interval=None)
+            cur_cpu = psutil.cpu_times()
+            if hasattr(self, 'last_cpu_times') and self.last_cpu_times is not None:
+                delta_total = sum(cur_cpu) - sum(self.last_cpu_times)
+                delta_idle = (cur_cpu.idle + getattr(cur_cpu, 'iowait', 0.0)) - (self.last_cpu_times.idle + getattr(self.last_cpu_times, 'iowait', 0.0))
+                cpu_p = max(0.0, min(100.0, ((delta_total - delta_idle) / delta_total) * 100)) if delta_total > 0 else 0.0
+            else:
+                cpu_p = 0.0
+            self.last_cpu_times = cur_cpu
             self.cpu_stat.val_label.setText(f"{int(cpu_p)}%")
             self.cpu_stat.bar.setValue(int(cpu_p))
 
@@ -210,7 +230,7 @@ class KSysWindow(OverlayWindow):
 
         try:
             ram = psutil.virtual_memory()
-            used_gb = ram.used / (1024**3)
+            used_gb = (ram.total - ram.available) / (1024**3)
             display_percent = ram.percent
             
             self.ram_stat.val_label.setText(f"{display_percent:.1f}%")
@@ -255,10 +275,41 @@ class KSysWindow(OverlayWindow):
 
 
 
+    def update_screen_positions(self, screen=None):
+        if not screen:
+            screen = QApplication.primaryScreen()
+        geo = screen.geometry() if screen else self.geometry()
+        self.end_pos = QPoint(geo.x() + 20, geo.y() + 50)
+        self.start_pos = QPoint(geo.x() - 250, geo.y() + 50)
+        if self.isVisible() and self.windowOpacity() > 0.05:
+            if hasattr(self, 'anim_group') and self.anim_group.state() == QParallelAnimationGroup.State.Running:
+                self.anim_group.stop()
+            self.move(self.end_pos)
+        else:
+            self.move(self.start_pos)
+
+    def on_screen_changed(self, target_geom=None):
+        if target_geom:
+            self.end_pos = QPoint(target_geom.x() + 20, target_geom.y() + 50)
+            self.start_pos = QPoint(target_geom.x() - 250, target_geom.y() + 50)
+            if self.isVisible() and self.windowOpacity() > 0.05:
+                if hasattr(self, 'anim_group') and self.anim_group.state() == QParallelAnimationGroup.State.Running:
+                    self.anim_group.stop()
+                self.move(self.end_pos)
+            else:
+                self.move(self.start_pos)
+        else:
+            self.update_screen_positions()
+
     def update_theme(self):
         defaults = NSUserDefaults.standardUserDefaults()
         is_dark = defaults.stringForKey_("AppleInterfaceStyle") == "Dark" if defaults else True
         self.setStyleSheet(get_ksys_theme(is_dark))
+        from main import apply_liquid_glass
+        apply_liquid_glass(self, radius=24.0, force=True)
+        self.root.style().unpolish(self.root)
+        self.root.style().polish(self.root)
+        self.root.update()
 
 class Plugin:
     def __init__(self, ktools):
@@ -271,20 +322,6 @@ class Plugin:
         self._load_config()
         self.monitor = KSysWindow(self.ktools)
         
-        try:
-            from AppKit import NSDistributedNotificationCenter
-            import objc
-            # subscribing to (my youtube channel ofc) macos system events via hacks cuz the standard notifier is blind to them
-            self.dist_center = NSDistributedNotificationCenter.defaultCenter()
-            self.dist_center.addObserver_selector_name_object_(
-                self, "update_system_theme:", "AppleInterfaceThemeChangedNotification", None
-            )
-        except Exception:
-            pass
-        
-        self.global_monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(NSKeyDownMask, self._global_hotkey_handler)
-        self.local_monitor = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(NSKeyDownMask, self._local_hotkey_handler)
-        
         self.action = QAction("toggle ksystemdisplay (⌥⌘\\)", self.ktools.manager)
         self.action.triggered.connect(self.toggle_ksystemdisplay)
         
@@ -294,34 +331,17 @@ class Plugin:
     def get_actions(self):
         return [self.action]
 
+    def on_screen_changed(self):
+        if hasattr(self, 'monitor') and self.monitor:
+            self.monitor.on_screen_changed()
+
     def update_theme(self):
         if hasattr(self, 'monitor') and self.monitor:
             self.monitor.update_theme()
-            
-    import objc
-    @objc.python_method
-    def update_system_theme_(self, notification=None):
-        self.update_theme()
 
     def unload(self):
         if self.monitor and hasattr(self.monitor, 'timer'):
             self.monitor.timer.stop()
-            
-        try:
-            if hasattr(self, 'dist_center') and self.dist_center:
-                self.dist_center.removeObserver_(self)
-        except Exception:
-            pass
-
-        try:
-            if hasattr(self, 'global_monitor') and self.global_monitor:
-                NSEvent.removeMonitor_(self.global_monitor)
-                self.global_monitor = None
-            if hasattr(self, 'local_monitor') and self.local_monitor:
-                NSEvent.removeMonitor_(self.local_monitor)
-                self.local_monitor = None
-        except Exception: 
-            pass
 
         try:
             self.action.triggered.disconnect()
@@ -334,9 +354,6 @@ class Plugin:
             self.monitor.close()
             self.monitor.deleteLater()
             self.monitor = None
-
-        import gc
-        gc.collect()
 
     def _load_config(self):
         if os.path.exists(self.config_path):
@@ -361,23 +378,8 @@ class Plugin:
             self.ktools.toggle_plugin("ksystemdisplay")
 
     def toggle_ksystemdisplay(self):
-        if self.monitor and self.monitor.anim_group.state() == QParallelAnimationGroup.State.Running:
-            return
-            
         self.config["is_visible"] = not self.config.get("is_visible", True)
         self._save_config()
-        
+
         if self.monitor:
             self.ktools.toggle_plugin("ksystemdisplay")
-
-    def _global_hotkey_handler(self, event):
-        mask = (1 << 20) | (1 << 19)
-        if event.keyCode() == 42 and (event.modifierFlags() & mask) == mask:
-            QTimer.singleShot(0, self.toggle_ksystemdisplay)
-
-    def _local_hotkey_handler(self, event):
-        mask = (1 << 20) | (1 << 19)
-        if event.keyCode() == 42 and (event.modifierFlags() & mask) == mask:
-            QTimer.singleShot(0, self.toggle_ksystemdisplay)
-            return None
-        return event

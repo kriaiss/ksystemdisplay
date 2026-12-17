@@ -1,14 +1,29 @@
 {
   "name": "ksystemdisplay",
   "author": "kriaiss",
-  "version": "1.0.1",
-  "description": "cool system display monitor",
+  "version": "1.0.4",
+  "ktools_version": "2.0.0",
+  "description": "click-through liquid glass cpu, ram, disk, and network overlay widget",
+  "readme": "click-through floating system monitor showing live hardware usage on your desktop.\n\n**highlights:**\n- **live telemetry**: shows real-time cpu usage and uptime, ram usage, disk space, and network download/upload speeds alongside macos version and chip name\n- **non-intrusive overlay**: floats above windows with liquid glass styling, passes clicks straight through, and stays hidden from app switching\n- **controls & hotkey**: toggle visibility via `opt+cmd+\\` (customizable) or plugin settings\n\n**requires:** none · **dependencies:** `psutil`",
+  "preview": "ksystemdisplay_dark.png",
+  "screenshots": [
+    "ksystemdisplay_dark.png",
+    "ksystemdisplay_light.png"
+  ],
   "dependencies": [
-    "psutil",
-    "pyobjc-framework-cocoa",
-    "pyqt6"
+    "psutil"
   ],
   "settings": [
     "toggle ksystemdisplay"
+  ],
+  "hotkeys": {
+    "toggle_ksystemdisplay": {
+      "label": "toggle system display",
+      "hotkey": "opt+cmd+\\",
+      "callback": "toggle_ksystemdisplay"
+    }
+  },
+  "preserve": [
+    "ksystemdisplay.json"
   ]
 }
